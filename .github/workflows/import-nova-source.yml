@@ -1,0 +1,46 @@
+name: Import NOVA 3.1 source
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - NOVA-3.1-source-candidate.tar.gz
+permissions:
+  contents: write
+concurrency:
+  group: nova-source-import
+  cancel-in-progress: false
+jobs:
+  import:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Verify and extract the approved source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive=NOVA-3.1-source-candidate.tar.gz
+          echo "4ef1a6f097a74b6558cc9fc822747e9884a3fe09b87ac4607ef3f8ca973d6aee  $archive" | sha256sum -c -
+          stage=$(mktemp -d)
+          python3 - "$archive" "$stage" <<'PY'
+          import sys, tarfile
+          from pathlib import PurePosixPath
+          with tarfile.open(sys.argv[1], "r:gz") as tar:
+              members = tar.getmembers()
+              assert len(members) <= 2000
+              assert sum(m.size for m in members) <= 50_000_000
+              for m in members:
+                  p = PurePosixPath(m.name)
+                  if p.is_absolute() or ".." in p.parts or ".git" in p.parts or not (m.isfile() or m.isdir()):
+                      raise ValueError("Unexpected archive member")
+              tar.extractall(sys.argv[2], members=members, filter="data")
+          PY
+          cp -a "$stage/." .
+          rm -- "$archive"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Import NOVA Browser 3.1 source candidate"
+          git push origin HEAD:main
